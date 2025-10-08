@@ -1,0 +1,227 @@
+% Initialize a table to store results
+resultsTable = table('Size', [0, 12], 'VariableTypes', {'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double', 'double'}, 'VariableNames', {'MSE_train', 'RMSE_train', 'NS_train', 'R2_train', 'MSE_val', 'RMSE_val', 'NS_val', 'R2_val', 'MSE_test', 'RMSE_test', 'NS_test', 'R2_test'});
+
+% Number of times to run the training
+num_runs = 1;  % Adjust based on your needs
+
+% Load your dataset
+data = readtable('ORAMIRIUKWA-Data-5.csv', 'VariableNamingRule', 'preserve');
+input_features = table2array(data(:, 2:14));  % Input features
+runoff_depth = table2array(data(:, 15));        % Output: Streamflow
+
+% Split the dataset sequentially
+num_samples = size(input_features, 1);
+
+% Percentage of data for training, validation, and testing
+train_percent = 70;
+val_percent = 15;
+test_percent = 100 - train_percent - val_percent;
+
+for run = 1:num_runs
+    % Determine the indices for the current fold
+    train_end = round(train_percent / 100 * num_samples);
+    val_end = train_end + round(val_percent / 100 * num_samples);
+
+    % Extract the training set
+    X_train = input_features(1:train_end, :);
+    y_train = runoff_depth(1:train_end);
+
+    % Extract the validation set
+    X_val = input_features(train_end+1:val_end, :);
+    y_val = runoff_depth(train_end+1:val_end);
+
+    % Extract the testing set
+    X_test = input_features(val_end+1:end, :);
+    y_test = runoff_depth(val_end+1:end);
+
+    % Standardize the input features
+    mu_train = mean(X_train);
+    sigma_train = std(X_train);
+    X_train = (X_train - mu_train) ./ sigma_train;
+    X_val = (X_val - mu_train) ./ sigma_train;
+    X_test = (X_test - mu_train) ./ sigma_train;
+
+    % Build the Feedforward MLP model and Define hyperparameter grid
+    hiddenLayerSizes = {[15], [20,10], [30,15,5]};  % Add more configurations
+    learningRates = [0.1, 0.01];
+    maxEpochs = 1000;
+
+    bestValMSE = Inf;
+
+% Search for best hyperparameters
+for i = 1:length(hiddenLayerSizes)
+    for j = 1:length(learningRates)
+        % Create and configure network with early stopping and L2 regularization
+        net = feedforwardnet(hiddenLayerSizes{i}, 'trainlm'); 
+        net.trainParam.lr = learningRates(j);
+        net.trainParam.epochs = maxEpochs;
+        net.trainParam.max_fail = 20;  % Early stopping
+        net.performParam.regularization = 0.01;  % L2 regularization
+
+            % Train network on combined training and validation data
+            X_train_combined = [X_train; X_val];
+            y_train_combined = [y_train; y_val];
+            [net, tr] = train(net, X_train_combined', y_train_combined');
+
+            % Evaluate on validation set
+            y_pred_val = net(X_val');
+            valMSE = mean((y_val' - y_pred_val).^2);
+
+            % Update the best network
+            if valMSE < bestValMSE
+                bestValMSE = valMSE;
+                bestNet = net;
+                bestHyperparams = struct('hiddenLayerSize', hiddenLayerSizes{i}, ...
+                                         'learningRate', learningRates(j), ...
+                                         'epochs', maxEpochs);
+            end
+        end
+    end
+
+    % Display best hyperparameters
+    disp('Best Hyperparameters:');
+    disp(bestHyperparams);
+
+    % Use the bestNet for final evaluation
+    y_pred_train = bestNet(X_train');
+    y_pred_val = bestNet(X_val');
+    y_pred_test = bestNet(X_test');
+
+    % Evaluate performance on training set
+    mse_train = mean((y_train' - y_pred_train).^2);
+    rmse_train = sqrt(mse_train);
+    r2_train = 1 - sum((y_train' - y_pred_train).^2) / sum((y_train' - mean(y_train)).^2);
+
+    % Evaluate performance on validation set
+    mse_val = mean((y_val' - y_pred_val).^2);
+    rmse_val = sqrt(mse_val);
+    r2_val = 1 - sum((y_val' - y_pred_val).^2) / sum((y_val' - mean(y_val)).^2);
+
+    % Evaluate performance on testing set
+    mse_test = mean((y_test' - y_pred_test).^2);
+    rmse_test = sqrt(mse_test);
+    r2_test = 1 - sum((y_test' - y_pred_test).^2) / sum((y_test' - mean(y_test)).^2);
+   
+
+    % Best network found
+if valMSE < bestValMSE
+    bestValMSE = valMSE;
+    bestNet = net;
+    bestHyperparams = struct('hiddenLayerSize', hiddenLayerSizes{i}, ...
+                             'learningRate', learningRates(j), ...
+                             'epochs', maxEpochs);
+end
+
+% Display the weights and biases of the best trained network
+fprintf('Weights and Biases of the Best Network:\n');
+
+% Input-to-hidden layer weights
+disp('Input Weights (IW):');
+disp(bestNet.IW);
+
+% Hidden-to-output layer weights (if applicable, for multi-layer networks)
+disp('Layer Weights (LW):');
+disp(bestNet.LW);
+
+% Biases for each layer
+disp('Biases (b):');
+disp(bestNet.b);
+
+% Use the bestNet for final evaluation
+y_pred_train = bestNet(X_train');
+y_pred_val = bestNet(X_val');
+y_pred_test = bestNet(X_test');
+
+% ... (rest of your code remains unchanged)
+
+
+ % Append results to the resultsTable
+    currentResults = table(mse_train, rmse_train, r2_train, mse_val, rmse_val, r2_val, mse_test, rmse_test, r2_test, ...
+                           'VariableNames', {'MSE_train', 'RMSE_train', 'R2_train', 'MSE_val', 'RMSE_val', 'R2_val', 'MSE_test', 'RMSE_test', 'R2_test'});
+    resultsTable = [currentResults];
+
+    % Display results for the current run
+    fprintf('Results for Run %d:\n', run);
+    fprintf('MSE_train: %.4f\n', mse_train);
+    fprintf('RMSE_train: %.4f\n', rmse_train);
+    fprintf('R2_train: %.4f\n\n', r2_train);
+    fprintf('MSE_val: %.4f\n', mse_val);
+    fprintf('RMSE_val: %.4f\n', rmse_val);
+    fprintf('R2_val: %.4f\n\n', r2_val);
+    fprintf('MSE_test: %.4f\n', mse_test);
+    fprintf('RMSE_test: %.4f\n', rmse_test);
+    fprintf('R2_test: %.4f\n\n', r2_test);
+
+% Ensure y_test and y_pred_test are column vectors
+y_test = y_test(:);
+y_pred_test = y_pred_test(:);
+
+% Ensure y_test and y_pred_test have the same length for output table
+min_length = min(length(y_test), length(y_pred_test));
+y_test = y_test(1:min_length);
+y_pred_test = y_pred_test(1:min_length);
+
+% Save original and predicted streamflow to Excel
+outputTable = table(y_test, y_pred_test, 'VariableNames', {'Actual_Streamflow', 'Predicted_Streamflow'});
+writetable(outputTable, sprintf('Run_%d_Streamflow_Comparison.xlsx', run));
+ 
+    % ANN Equation Display (simplified)
+    fprintf('Mathematical Equation of ANN: \n');
+    fprintf('y_pred = f(W * X + b)\n');
+    fprintf('Where W are weights, X are inputs, b is bias, and f is the activation function.\n');
+
+
+    % Display detailed results table
+    disp('Individual Results for Each Run:');
+    disp(resultsTable);
+
+    % Visualize Predicted vs. Actual for the Testing Set
+    figure;
+
+    % Ensure y_test and y_pred_test have the same length
+    min_length = min(length(y_test), length(y_pred_test));
+    y_test = y_test(1:min_length);
+    y_pred_test = y_pred_test(1:min_length);
+
+    % Scatter plot with line of best fit
+    subplot(2, 1, 1);
+
+    % Scatter plot
+    scatter(y_test, y_pred_test, 'filled');
+    hold on;
+
+    % Line of Best Fit
+    p = polyfit(y_test, y_pred_test, 1);
+    y_fit = polyval(p, y_test);
+    plot(y_test, y_fit, 'r-', 'LineWidth', 1.5);
+    r_squared = r2_test;
+
+    % Display the equation of the line of best fit
+    equation_text = sprintf('R^2 = %.4f', r_squared);
+    text(0.05, 0.95, equation_text, 'Units', 'normalized', 'FontSize', 12);
+
+    % Labels and title
+    xlabel('Actual Discharge (m3/s)');
+    ylabel('Predicted Discharge (m3/s)');
+    title('Testing Set of Predicted vs Actual Discharge (m3/s)');
+    grid off;
+
+% Time Series Plot
+subplot(2, 1, 2);
+time = datetime(data.Date(val_end+1:end), 'InputFormat', 'yyyy-MM-dd');
+plot(time, y_test, 'b', 'LineWidth', 1.5);
+hold on;
+plot(time, y_pred_test, 'r', 'LineWidth', 1.5);
+title('Time Series Plot');
+xlabel('Time');
+ylabel('Discharge (m3/s)');
+legend('Actual', 'Predicted');
+
+% Display average results across runs
+average_results = mean(table2array(resultsTable), 1);
+fprintf('Average Results Across %d Runs:\n', num_runs);
+disp(array2table(average_results, 'VariableNames', resultsTable.Properties.VariableNames));
+end
+
+
+ 
